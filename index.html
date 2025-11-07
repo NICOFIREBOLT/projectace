@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Tabela Principal — Append + Limpar Área sem apagar tabela</title>
+<style>
+:root{--bg:#0e1222;--panel:#141a2b;--ink:#eef3ff;--muted:#9fb0d0;--accent:#5cf2a8;--accent2:#22c55e;--warn:#f59e0b;--danger:#ef4444;--border:rgba(255,255,255,.12);--card:rgba(255,255,255,.06)}
+*{box-sizing:border-box}
+body{margin:0;background:linear-gradient(180deg,#0a0f1f,#0e1222);color:var(--ink);font:500 15px/1.4 system-ui,Segoe UI,Roboto,Arial}
+.wrap{max-width:1200px;margin:24px auto;padding:0 16px}
+h1{margin:0 0 12px;font:800 22px/1.2 system-ui}
+.card{background:var(--panel);border:1px solid var(--border);border-radius:14px;box-shadow:0 10px 30px rgba(0,0,0,.25);margin-bottom:14px}
+.hd{padding:12px 14px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:10px}
+.hd h2{margin:0;font:700 16px/1.2 system-ui}
+.bd{padding:14px}
+textarea{width:100%;min-height:200px;background:#0b0f1e;color:var(--ink);border:1px solid var(--border);border-radius:12px;padding:12px;resize:vertical}
+.btns{display:flex;flex-wrap:wrap;gap:10px}
+button{appearance:none;border:1px solid var(--border);background:var(--card);color:var(--ink);padding:10px 14px;border-radius:12px;font-weight:700;cursor:pointer;transition:.15s}
+button:hover{transform:translateY(-1px);box-shadow:0 6px 16px rgba(0,0,0,.25)}
+.primary{background:var(--accent);border-color:transparent;color:#062612}
+.ok{background:var(--accent2);border-color:transparent;color:#062612}
+.warn{background:var(--warn);border-color:transparent;color:#1a1206}
+.danger{background:var(--danger);border-color:transparent;color:#fff}
+.small{font-size:13px;padding:8px 11px}
+.note{color:var(--muted);font-size:13px}
+.scroll-x{overflow:auto}
+table{width:100%;border-collapse:separate;border-spacing:0;background:var(--panel);border:1px solid var(--border);border-radius:14px;overflow:hidden}
+thead th{position:sticky;top:0;background:#10162a;padding:9px 8px;text-align:left;font-size:13px;color:var(--muted);border-bottom:1px solid var(--border)}
+tbody td{padding:9px 8px;border-bottom:1px solid var(--border);font-size:14px;vertical-align:top}
+tbody tr:hover{background:rgba(92,242,168,.06)}
+td[contenteditable="true"]{background:rgba(255,255,255,.03)}
+.bar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between;margin-bottom:10px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Tabela Principal (append infinito + limpar área sem apagar)</h1>
+
+  <div class="card">
+    <div class="hd"><h2>Cole o texto bruto das guias</h2></div>
+    <div class="bd">
+      <textarea id="entrada" placeholder="Cole aqui… pode colar várias guias, uma embaixo da outra."></textarea>
+      <div class="bar">
+        <div class="btns">
+          <button class="primary" id="analisarAppend">ANALISAR (ACRESCENTAR)</button>
+          <button id="exemplo">Colar exemplo</button>
+          <button id="limparArea">Limpar área de colagem</button>
+        </div>
+        <div class="note">Atalho: <b>Ctrl+Enter</b> para analisar & acrescentar. Nada da tabela é apagado ao limpar a área de colagem.</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="hd"><h2>Tabela (ordem fixa + edição)</h2></div>
+    <div class="bd">
+      <div class="bar">
+        <div class="btns">
+          <button class="ok small" id="copiar">Copiar</button>
+          <button class="ok small" id="csv">Baixar CSV</button>
+          <button class="ok small" id="txt">Baixar TXT</button>
+          <button class="small" id="rowAdd">+ Linha</button>
+          <button class="warn small" id="rowDel">– Remover linha</button>
+        </div>
+        <div class="btns">
+          <button class="danger small" id="limparTabela">LIMPAR TABELA (reset)</button>
+        </div>
+      </div>
+      <div class="scroll-x">
+        <table id="tbl"><thead></thead><tbody></tbody></table>
+      </div>
+      <div class="note" style="margin-top:8px">Duplo-clique na célula para editar. Tudo é salvo automaticamente no navegador.</div>
+    </div>
+  </div>
+</div>
+
+<script>
+/* ====== Config: ordem fixa ====== */
+const COLS=[
+  "Nº Guia Operadora","Situação da Guia","Remessa","Lote","Documento",
+  "Registro ANS","Nº Guia do Prestador","Data de Emissão da Guia","Guia SIASS",
+  "Nome","Sexo","Data de Nascimento","CPF","RG",
+  "Item","Código Serviço","CBO","Data Atendimento","Descrição","Qtd"
+];
+const LS_KEY="__tabela_guias_append__";
+const $=s=>document.querySelector(s);
+function esc(s){return (s??"").toString().replace(/&/g,"&amp;").replace(/</g,"&lt;");}
+function save(){localStorage.setItem(LS_KEY,JSON.stringify({dataRows}));}
+function load(){try{return JSON.parse(localStorage.getItem(LS_KEY)||"null");}catch(e){return null;}}
+function download(n,c,m="text/plain;charset=utf-8"){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([c],{type:m}));a.download=n;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},0);}
+
+/* ====== Parser multi-registros (múltiplas guias) ====== */
+function splitRegistros(text){
+  const raw=text.replace(/\r/g,"");
+  const lines=raw.split("\n");
+  const parts=[]; let buf=[];
+  for(const ln of lines){
+    // nova guia começa quando vê "Nº Guia Operadora" ou quando encontramos um cabeçalho 1-4
+    if(/N[º°]\s*Guia\s*Operadora/i.test(ln) && buf.length){parts.push(buf.join("\n")); buf=[ln];}
+    else buf.push(ln);
+  }
+  if(buf.length) parts.push(buf.join("\n"));
+  return parts.length?parts:[raw];
+}
+
+function parseTextoUmaGuia(text){
+  const raw=text.replace(/\r/g,"");const lines=raw.split("\n").map(l=>l.replace(/\t/g,"  "));
+  const findLine=(re,s=0)=>{for(let i=s;i<lines.length;i++) if(re.test(lines[i])) return i; return -1;}
+  const valAfter=i=>{for(let j=i+1;j<lines.length;j++){const s=lines[j].trim(); if(s) return s;} return "";}
+  // Cabeçalho principal
+  const idxHead=findLine(/N[º°]\s*Guia\s*Operadora.*Documento/i);
+  let guia="",situacao="",remessa="",lote="",documento="";
+  if(idxHead>=0){
+    const v=valAfter(idxHead);
+    const p=v.split(/ {2,}/).map(x=>x.trim()).filter(Boolean);
+    guia=p[0]||"";
+    situacao=(p[1]||"").replace(/\bAlterar\b/i,"").trim();
+    remessa=p[2]||"";
+    lote=p[3]||"";
+    documento=p[4]||"";
+  }
+  // ANS/Prest/Emissão/SIASS
+  const idxAns=findLine(/1\s*-\s*Registro\s*ANS.*4\s*-\s*Guia\s*SIASS/i);
+  let ans="",guiaPrest="",emissao="",siass="";
+  if(idxAns>=0){
+    const v=valAfter(idxAns);
+    const p=v.split(/ {2,}/).map(x=>x.trim()).filter(Boolean);
+    ans=p[0]||""; guiaPrest=p[1]||""; emissao=p[2]||"";
+    const maybe=lines[idxAns+2]?.trim()||"";
+    if(/^[A-Za-z0-9.:-]+$/.test(maybe)) siass=maybe;
+  }
+  if(!siass){
+    const m=raw.match(/\b[A-F0-9]{2,}(?:\.[A-F0-9]{2,}){3,}\b/i); if(m) siass=m[0];
+  }
+  // Nome (de trás pra frente a partir do bloco 14-17, evitando cidade/UF/órgão)
+  let nome=""; const idxSNCR=findLine(/14\s*-\s*Sexo.*15\s*-\s*Data.*16\s*-\s*CPF.*17\s*-\s*RG/i);
+  if(idxSNCR>=0){
+    for(let i=idxSNCR-1;i>=0;i--){
+      const s=(lines[i]||"").trim(); if(!s) continue;
+      const bad=/\bRJ\b|\bRIO\s+DE\s+JANEIRO\b|ÓRGÃO|DADOS|PROCEDIMENTO|CIDADE|UF/i;
+      const looks=/^[A-ZÁ-Ú][A-ZÁ-Ú ]+$/.test(s) && /\b[A-ZÁ-Ú]{2,}\s+[A-ZÁ-Ú]{2,}/.test(s) && s.length>=8 && s.length<=80;
+      if(!bad.test(s) && !/\d/.test(s) && looks){ nome=s; break; }
+    }
+  }
+  if(!nome){
+    for(let s of lines){
+      s=s.trim(); if(!s) continue;
+      const bad=/\bRJ\b|\bRIO\s+DE\s+JANEIRO\b|ÓRGÃO|UF/i;
+      const looks=/^[A-ZÁ-Ú][A-ZÁ-Ú ]+$/.test(s) && /\s/.test(s) && s.length>=8 && s.length<=80;
+      if(!bad.test(s) && !/\d/.test(s) && looks){ nome=s; break; }
+    }
+  }
+  // Sexo/Nasc/CPF/RG
+  let sexo="",nasc="",cpf="",rg="";
+  if(idxSNCR>=0){
+    const v=valAfter(idxSNCR);
+    const m=v.match(/\b(FEMININO|MASCULINO)\b\s+(\d{2}\/\d{2}\/\d{4})\s+(\d{3}\.\d{3}\.\d{3}-\d{2})(?:\s+([A-Za-z0-9.\-]+))?/i);
+    if(m){sexo=m[1]||"";nasc=m[2]||"";cpf=m[3]||"";rg=m[4]||"";}
+  }
+  // Procedimentos
+  const idxProc=findLine(/^\s*Item\s+Código\s+Serviço\s+CBO\s+Data\s+Atendimento\s+Descrição\s+Qtd/i);
+  const procedimentos=[];
+  if(idxProc>=0){
+    for(let i=idxProc+1;i<lines.length;i++){
+      const L=lines[i].trim(); if(!L) continue;
+      if(!/^\d+\s+/.test(L)) continue;
+      const date=(L.match(/(\d{2}\/\d{2}\/\d{4})/)||[])[1]||"";
+      const t=L.split(/\s+/);
+      const item=t[0]||"", cod=t[1]||"";
+      let cbo=""; if(date){
+        const between=L.slice(L.indexOf(cod)+cod.length, L.indexOf(date)).trim();
+        if(between && between.length<=15) cbo=between.replace(/\s+/g," ");
+      }
+      const qtdM=L.match(/(\d+(?:[.,]\d+)?)(?:\s*btnDel.*)?\s*$/);
+      const qtd=qtdM? qtdM[1].replace(".",",") : "";
+      let desc=L;
+      if(date) desc=desc.slice(desc.indexOf(date)+date.length).trim();
+      if(qtdM) desc=desc.replace(qtdM[1],"").replace(/btnDel.*$/,"").trim();
+      procedimentos.push({item,cod,cbo,data:date,desc,qtd});
+    }
+  }
+  return {guia,situacao,remessa,lote,documento,ans,guiaPrest,emissao,siass,nome,sexo,nasc,cpf,rg,procedimentos};
+}
+
+function expandToRows(rec){
+  if(!rec.procedimentos.length){
+    return [{
+      "Nº Guia Operadora":rec.guia,"Situação da Guia":rec.situacao,"Remessa":rec.remessa,"Lote":rec.lote,"Documento":rec.documento,
+      "Registro ANS":rec.ans,"Nº Guia do Prestador":rec.guiaPrest,"Data de Emissão da Guia":rec.emissao,"Guia SIASS":rec.siass,
+      "Nome":rec.nome,"Sexo":rec.sexo,"Data de Nascimento":rec.nasc,"CPF":rec.cpf,"RG":rec.rg,
+      "Item":"","Código Serviço":"","CBO":"","Data Atendimento":"","Descrição":"","Qtd":""
+    }];
+  }
+  return rec.procedimentos.map(p=>({
+    "Nº Guia Operadora":rec.guia,"Situação da Guia":rec.situacao,"Remessa":rec.remessa,"Lote":rec.lote,"Documento":rec.documento,
+    "Registro ANS":rec.ans,"Nº Guia do Prestador":rec.guiaPrest,"Data de Emissão da Guia":rec.emissao,"Guia SIASS":rec.siass,
+    "Nome":rec.nome,"Sexo":rec.sexo,"Data de Nascimento":rec.nasc,"CPF":rec.cpf,"RG":rec.rg,
+    "Item":p.item,"Código Serviço":p.cod,"CBO":p.cbo,"Data Atendimento":p.data,"Descrição":p.desc,"Qtd":p.qtd
+  }));
+}
+
+/* ====== Tabela editável ====== */
+let dataRows=[];
+
+function render(){
+  const thead=$("#tbl thead"), tbody=$("#tbl tbody");
+  thead.innerHTML="<tr>"+COLS.map(c=>`<th>${esc(c)}</th>`).join("")+"</tr>";
+  tbody.innerHTML=dataRows.map((r,i)=>
+    "<tr>"+COLS.map(c=>`<td contenteditable data-i='${i}' data-c='${c}'>${esc(r[c]??"")}</td>`).join("")+"</tr>"
+  ).join("");
+  save();
+}
+
+function toCSV(sep=","){
+  const escC=s=>{
+    s=(s??"").toString();
+    return (s.includes('"')||s.includes(sep)||s.includes("\n")) ? '"'+s.replace(/"/g,'""')+'"' : s;
+  };
+  const head=COLS.map(escC).join(sep);
+  const body=dataRows.map(r=>COLS.map(c=>escC(r[c]??"")).join(sep)).join("\n");
+  return head+"\n"+body;
+}
+
+/* ====== Eventos ====== */
+// Analisar acrescentando SEMPRE
+$("#analisarAppend").onclick=()=>{
+  const txt=$("#entrada").value.trim();
+  if(!txt){ alert("Cole o texto primeiro."); return; }
+  const registros = splitRegistros(txt).map(parseTextoUmaGuia);
+  const novas = registros.flatMap(expandToRows);
+  dataRows.push(...novas);
+  render();
+};
+// Ctrl+Enter = acrescentar
+document.addEventListener("keydown",(e)=>{
+  if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)){ e.preventDefault(); $("#analisarAppend").click(); }
+});
+
+// Limpa apenas a área de colagem (não toca na tabela)
+$("#limparArea").onclick=()=>{ $("#entrada").value=""; /* nada de mexer nos dados */ };
+
+// Limpar tabela (reset) — só quando você clicar
+$("#limparTabela").onclick=()=>{
+  if(!dataRows.length) return;
+  if(!confirm("Tem certeza que deseja limpar TODA a tabela? (Isto não pode ser desfeito)")) return;
+  dataRows=[]; render();
+};
+
+// Utilidades da tabela
+$("#tbl").oninput=(e)=>{
+  const td=e.target.closest("td"); if(!td) return;
+  const i=+td.dataset.i, c=td.dataset.c;
+  dataRows[i][c]=td.innerText; save();
+};
+$("#rowAdd").onclick=()=>{ const o={}; COLS.forEach(c=>o[c]=""); dataRows.push(o); render(); }
+$("#rowDel").onclick=()=>{
+  if(!dataRows.length) return;
+  const n=prompt("Número da linha para remover (1..N):");
+  if(!n) return;
+  const i=parseInt(n)-1;
+  if(Number.isFinite(i) && i>=0 && i<dataRows.length){ dataRows.splice(i,1); render(); }
+};
+
+$("#copiar").onclick=()=>{ if(!dataRows.length) return alert("Sem dados."); navigator.clipboard.writeText(toCSV("\t")).then(()=>alert("Copiado (TSV). Cole no Excel/Planilhas.")); }
+$("#csv").onclick = ()=>{ if(!dataRows.length) return alert("Sem dados."); download("tabela.csv", toCSV(";"), "text/csv;charset=utf-8"); }
+$("#txt").onclick = ()=>{ if(!dataRows.length) return alert("Sem dados."); download("tabela.txt", toCSV("|")); }
+
+// Exemplo
+$("#exemplo").onclick=()=>{$("#entrada").value=`Nº Guia Operadora:*	Situação da Guia:	Remessa:	Lote:	Documento:
+2375574756 	Guia anexada à remessa  Alterar	3743675 	47578254 	28 
+1 - Registro ANS:	2 - Número da Guia do Prestador:*	3 - Data de Emissão da Guia:	4 - Guia SIASS:*
+323080 	2375574756 	18/08/2025 	
+BC38.509A.05C9.D68C.25EF.A858
+ ELIANA TAVARES BEZERRA  
+14 - Sexo:*	15 - Data de Nascimento:*	16 - CPF:*	17 - RG:
+FEMININO	20/01/1962 	025.930.617-74 
+Item	Código Serviço	CBO	Data Atendimento	Descrição	Qtd	 
+1	40302377		05/08/2025	PROTEÍNAS TOTAIS - PESQUISA E/OU DOSAGEM	1,0000	btnDel_gProcSIASS
+2	40304567		06/08/2025	HEMOGRAMA COMPLETO	1,0000	btnDel_gProcSIASS`};
+
+// Restaura sessão
+const snap=load();
+if(snap && snap.dataRows){ dataRows=snap.dataRows; render(); } else { render(); }
+</script>
+</body>
+</html>
